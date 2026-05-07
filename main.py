@@ -12,8 +12,8 @@ DISCORD_WEBHOOK = os.getenv("DISCORD_WEBHOOK", "YOUR_WEBHOOK_URL_HERE")
 RISE_THRESHOLDS = [10, 25, 50, 75]   # fire when count rises through these
 DROP_THRESHOLDS = [75, 50]           # fire when count drops below these
 
-LIVE_AT = 75      # "Server is live" when at or above this
-SEED_BELOW = 50   # "Server is seeding" when below this
+LIVE_AT = 75      # "Live" status when at or above this
+SEED_BELOW = 50   # "Seeding" status when below this
 
 POLL_INTERVAL = 180    # seconds between checks (3 minutes)
 COOLDOWN_MINUTES = 15  # minimum minutes between alerts for the same threshold
@@ -56,13 +56,33 @@ def is_on_cooldown(last_fired: dict, key: str) -> bool:
     return datetime.now() - last_fired[key] < timedelta(minutes=COOLDOWN_MINUTES)
 
 
-def send_alert(title: str, info: dict, color: int):
+def get_status(count):
+    if count >= LIVE_AT:
+        return "Live"
+    elif count >= SEED_BELOW:
+        return "Filling"
+    else:
+        return "Seeding"
+
+
+def get_trend(current, previous):
+    if previous is None or current == previous:
+        return "—"
+    return "↑ Up" if current > previous else "↓ Down"
+
+
+def send_alert(title: str, info: dict, color: int, prev_count):
+    status = get_status(info["player_count"])
+    trend  = get_trend(info["player_count"], prev_count)
+
     embed = {
         "title": title,
         "color": color,
         "fields": [
-            {"name": "Current Map",    "value": info["map"],                        "inline": True},
-            {"name": "Time Remaining", "value": format_time(info["time_remaining"]), "inline": True},
+            {"name": "Status",     "value": status,                              "inline": True},
+            {"name": "Population", "value": f"{info['player_count']}/{info['max_players']}", "inline": True},
+            {"name": "Trend",      "value": trend,                               "inline": True},
+            {"name": "Map",        "value": info["map"],                         "inline": False},
         ],
         "timestamp": datetime.utcnow().isoformat() + "Z"
     }
@@ -83,8 +103,8 @@ def main():
     print(f"  Cooldown:       {COOLDOWN_MINUTES} min")
     print("─" * 40)
 
-    last_fired: dict = {}   # key -> datetime of last fire
-    prev_count = None       # player count on the previous poll
+    last_fired: dict = {}
+    prev_count = None
 
     while True:
         info = get_server_info()
@@ -101,15 +121,15 @@ def main():
                         key = f"rise_{threshold}"
                         if not is_on_cooldown(last_fired, key):
                             if threshold >= LIVE_AT:
-                                title = f"🟢 Server is live! — {count} players"
-                                color = 0x57F287  # green
+                                title = f"🟢 Server has reached {threshold} players"
+                                color = 0x57F287
                             elif count < SEED_BELOW:
-                                title = f"🌱 Seeding — Server has reached {threshold} players"
-                                color = 0xFEE75C  # yellow
+                                title = f"🌱 Server has reached {threshold} players"
+                                color = 0xFEE75C
                             else:
                                 title = f"📈 Server has reached {threshold} players"
-                                color = 0xFFA500  # orange
-                            send_alert(title, info, color)
+                                color = 0xFFA500
+                            send_alert(title, info, color, prev_count)
                             last_fired[key] = datetime.now()
 
                 # ── DROPPING alerts ────────────────────────────────
@@ -118,12 +138,12 @@ def main():
                         key = f"drop_{threshold}"
                         if not is_on_cooldown(last_fired, key):
                             if count < SEED_BELOW:
-                                title = f"🌱 Server is seeding — {count} players"
-                                color = 0xFEE75C  # yellow
+                                title = f"🌱 Server dropped below {threshold} players"
+                                color = 0xFEE75C
                             else:
-                                title = f"📉 Server dropped below {threshold} — {count} players"
-                                color = 0xED4245  # red
-                            send_alert(title, info, color)
+                                title = f"📉 Server dropped below {threshold} players"
+                                color = 0xED4245
+                            send_alert(title, info, color, prev_count)
                             last_fired[key] = datetime.now()
 
             prev_count = count
